@@ -1,11 +1,34 @@
-<div align="center">
+# EquityLens Pro
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Real-time institutional grade stock screening and scoring platform.
 
-  <h1>Built with AI Studio</h2>
+## Features
+- Real-time data from Yahoo Finance
+- Proprietary scoring algorithm based on Valuation, Growth, Profitability, and Risk
+- Peer comparison benchmarks
+- Price history trajectory charts
+- 3D Mellow Aesthetic UI
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## Setup and Run
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+1. **Install Dependencies**:
+   ```bash
+   npm install
+   ```
 
-</div>
+2. **Run Development Server**:
+   ```bash
+   npm run dev
+   ```
+   The application will be available at `http://localhost:3000`.
+
+3. **Build for Production**:
+   ```bash
+   npm run build
+   npm start
+   ```
+
+## Architecture
+- **Frontend**: React 19, Vite, Tailwind CSS, Recharts, Motion
+- **Backend**: Node.js, Express, Yahoo-Finance2
+- **Data Source**: Yahoo Finance API (via yahoo-finance2)
