@@ -11,8 +11,20 @@ process.env.NODE_ENV = 'production';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-import yahooFinance from 'yahoo-finance2';
+import YahooFinance from 'yahoo-finance2';
 import cors from 'cors';
+
+const yahooFinance = new YahooFinance({
+  validation: { logErrors: false, logOptionsErrors: false },
+  versionCheck: false,
+  logger: {
+    info: () => {},
+    warn: () => {},
+    error: () => {},
+    debug: () => {},
+    dir: () => {},
+  }
+});
 
 const app = express();
 const PORT = 3000;
@@ -154,8 +166,8 @@ app.get("/api/stock/:symbol", async (req, res) => {
     
     const summary = await Promise.race([
       (yahooFinance.quoteSummary(symbol, { 
-        modules: ['price', 'assetProfile', 'financialData', 'defaultKeyStatistics', 'summaryDetail'] 
-      }, { validate: false, validation: { logErrors: false } } as any) as Promise<any>).catch(async (e: any) => {
+        modules: ['price', 'assetProfile', 'financialData', 'defaultKeyStatistics', 'summaryDetail', 'balanceSheetHistory', 'cashflowStatementHistory'] 
+      }, { validate: false } as any) as Promise<any>).catch(async (e: any) => {
         if (e.message.includes('validation') || e.message.includes('Quote not found')) {
           // Silent fallback for validation or not found errors
           try {
@@ -182,14 +194,22 @@ app.get("/api/stock/:symbol", async (req, res) => {
     const financial = summary.financialData || {};
     const stats = summary.defaultKeyStatistics || {};
     const detail = summary.summaryDetail || {};
+    const balanceSheet = summary.balanceSheetHistory?.balanceSheetStatements?.[0] || {};
+    const cashflow = summary.cashflowStatementHistory?.cashflowStatements?.[0] || {};
     const esg = {}; // ESG scores removed due to API restrictions
+
+    const netIncome = typeof financial.netIncomeToCommon === 'object' ? financial.netIncomeToCommon.raw : financial.netIncomeToCommon || null;
+    const freeCashFlow = typeof financial.freeCashflow === 'object' ? financial.freeCashflow.raw : financial.freeCashflow || null;
+    const totalAssets = typeof balanceSheet.totalAssets === 'object' ? balanceSheet.totalAssets.raw : balanceSheet.totalAssets || null;
+    const marketCap = typeof quote.marketCap === 'object' ? quote.marketCap.raw : quote.marketCap || null;
+    const repurchaseOfStock = typeof cashflow.repurchaseOfCapitalStock === 'object' ? Math.abs(cashflow.repurchaseOfCapitalStock.raw) : Math.abs(cashflow.repurchaseOfCapitalStock || 0);
 
     const metrics = {
       ticker: symbol,
       name: quote.shortName || quote.longName || symbol,
       price: typeof quote.regularMarketPrice === 'object' ? quote.regularMarketPrice.raw : quote.regularMarketPrice,
       change: typeof quote.regularMarketChangePercent === 'object' ? quote.regularMarketChangePercent.raw : quote.regularMarketChangePercent,
-      marketCap: formatMarketCap(typeof quote.marketCap === 'object' ? quote.marketCap.raw : quote.marketCap),
+      marketCap: formatMarketCap(marketCap),
       sector: profile.sector || 'Unknown',
       industry: profile.industry || 'Unknown',
       
@@ -199,6 +219,8 @@ app.get("/api/stock/:symbol", async (req, res) => {
       priceToFcf: typeof stats.priceToFreeCashFlow === 'object' ? stats.priceToFreeCashFlow.raw : stats.priceToFreeCashFlow || null,
       evToEbitda: typeof stats.enterpriseToEbitda === 'object' ? stats.enterpriseToEbitda.raw : stats.enterpriseToEbitda || null,
       priceToSales: typeof stats.priceToSalesTrailing12Months === 'object' ? stats.priceToSalesTrailing12Months.raw : stats.priceToSalesTrailing12Months || null,
+      buybackYield: marketCap ? (repurchaseOfStock / marketCap) : null,
+      fcfYield: marketCap && freeCashFlow ? (freeCashFlow / marketCap) : null,
       
       // Growth
       revenueGrowth: financial.revenueGrowth ? (typeof financial.revenueGrowth === 'object' ? financial.revenueGrowth.raw : financial.revenueGrowth) * 100 : null,
@@ -210,20 +232,37 @@ app.get("/api/stock/:symbol", async (req, res) => {
       operatingMargin: financial.operatingMargins ? (typeof financial.operatingMargins === 'object' ? financial.operatingMargins.raw : financial.operatingMargins) * 100 : null,
       netMargin: financial.profitMargins ? (typeof financial.profitMargins === 'object' ? financial.profitMargins.raw : financial.profitMargins) * 100 : null,
       ebitdaMargin: financial.ebitdaMargins ? (typeof financial.ebitdaMargins === 'object' ? financial.ebitdaMargins.raw : financial.ebitdaMargins) * 100 : null,
+      sloanRatio: (netIncome !== null && freeCashFlow !== null && totalAssets) ? (netIncome - freeCashFlow) / totalAssets : null,
       
       // Risk & Analyst
       debtToEquity: typeof financial.debtToEquity === 'object' ? financial.debtToEquity.raw : financial.debtToEquity || null,
       currentRatio: typeof financial.currentRatio === 'object' ? financial.currentRatio.raw : financial.currentRatio || null,
+      interestCoverageRatio: typeof financial.interestCoverage === 'object' ? financial.interestCoverage.raw : financial.interestCoverage || null,
       beta: typeof stats.beta === 'object' ? stats.beta.raw : stats.beta || null,
       dividendYield: typeof detail.dividendYield === 'object' ? detail.dividendYield.raw : detail.dividendYield || null,
       analystTarget: typeof financial.targetMeanPrice === 'object' ? financial.targetMeanPrice.raw : financial.targetMeanPrice || null,
       upsidePotential: null as number | null,
-      esgScore: (esg as any).totalEsg || null
+      esgScore: (esg as any).totalEsg || null,
+      
+      // Momentum
+      relativeStrength: typeof stats.fiftyTwoWeekChange === 'object' ? stats.fiftyTwoWeekChange.raw : stats.fiftyTwoWeekChange || null,
+      priceVs50MA: null as number | null,
+
+      // Forensic raw data
+      netIncome,
+      freeCashFlow,
+      totalAssets
     };
 
     // Calculate upside potential
     if (metrics.analystTarget && metrics.price) {
       metrics.upsidePotential = ((metrics.analystTarget / metrics.price) - 1) * 100;
+    }
+
+    // Calculate price vs 50MA
+    const fiftyDayAvg = typeof detail.fiftyDayAverage === 'object' ? detail.fiftyDayAverage.raw : detail.fiftyDayAverage;
+    if (fiftyDayAvg && metrics.price) {
+      metrics.priceVs50MA = metrics.price / fiftyDayAvg;
     }
 
     stockCache.set(symbol, { data: metrics, timestamp: Date.now() });

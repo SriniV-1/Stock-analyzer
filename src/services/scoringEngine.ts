@@ -2,24 +2,26 @@ import { StockMetrics, ScoringResult, CategoryScore, MetricScore } from '../type
 
 // Configuration based on the provided base code
 const CATEGORY_WEIGHTS: Record<string, Record<string, number>> = {
-  Technology: { valuation: 0.15, growth: 0.45, profitability: 0.20, risk: 0.10, esg: 0.10 },
-  Financials: { valuation: 0.20, growth: 0.10, profitability: 0.35, risk: 0.25, esg: 0.10 },
-  Healthcare: { valuation: 0.20, growth: 0.35, profitability: 0.25, risk: 0.10, esg: 0.10 },
-  Energy: { valuation: 0.35, growth: 0.10, profitability: 0.25, risk: 0.20, esg: 0.10 },
-  Utilities: { valuation: 0.25, growth: 0.05, profitability: 0.20, risk: 0.40, esg: 0.10 },
-  'Consumer Cyclical': { valuation: 0.25, growth: 0.30, profitability: 0.25, risk: 0.10, esg: 0.10 },
-  'Consumer Defensive': { valuation: 0.20, growth: 0.15, profitability: 0.35, risk: 0.20, esg: 0.10 },
-  Industrials: { valuation: 0.25, growth: 0.20, profitability: 0.30, risk: 0.15, esg: 0.10 },
-  Default: { valuation: 0.25, growth: 0.25, profitability: 0.25, risk: 0.15, esg: 0.10 }
+  Technology: { valuation: 0.15, growth: 0.35, profitability: 0.15, risk: 0.05, momentum: 0.20, esg: 0.10 },
+  Financials: { valuation: 0.20, growth: 0.10, profitability: 0.25, risk: 0.15, momentum: 0.20, esg: 0.10 },
+  Healthcare: { valuation: 0.20, growth: 0.30, profitability: 0.15, risk: 0.05, momentum: 0.20, esg: 0.10 },
+  Energy: { valuation: 0.30, growth: 0.10, profitability: 0.20, risk: 0.10, momentum: 0.20, esg: 0.10 },
+  Utilities: { valuation: 0.20, growth: 0.05, profitability: 0.15, risk: 0.30, momentum: 0.20, esg: 0.10 },
+  'Consumer Cyclical': { valuation: 0.20, growth: 0.25, profitability: 0.20, risk: 0.05, momentum: 0.20, esg: 0.10 },
+  'Consumer Defensive': { valuation: 0.15, growth: 0.10, profitability: 0.30, risk: 0.15, momentum: 0.20, esg: 0.10 },
+  Industrials: { valuation: 0.20, growth: 0.15, profitability: 0.25, risk: 0.10, momentum: 0.20, esg: 0.10 },
+  Default: { valuation: 0.20, growth: 0.20, profitability: 0.20, risk: 0.10, momentum: 0.20, esg: 0.10 }
 };
 
 const METRIC_CONFIG: Record<string, Record<string, { weight: number, lowerIsBetter: boolean, displayName: string }>> = {
   valuation: {
-    peRatio: { weight: 0.30, lowerIsBetter: true, displayName: 'P/E Ratio' },
-    pegRatio: { weight: 0.20, lowerIsBetter: true, displayName: 'PEG Ratio' },
-    priceToFcf: { weight: 0.20, lowerIsBetter: true, displayName: 'Price/FCF' },
-    evToEbitda: { weight: 0.20, lowerIsBetter: true, displayName: 'EV/EBITDA' },
-    priceToSales: { weight: 0.10, lowerIsBetter: true, displayName: 'P/S Ratio' }
+    peRatio: { weight: 0.25, lowerIsBetter: true, displayName: 'P/E Ratio' },
+    pegRatio: { weight: 0.15, lowerIsBetter: true, displayName: 'PEG Ratio' },
+    priceToFcf: { weight: 0.15, lowerIsBetter: true, displayName: 'Price/FCF' },
+    evToEbitda: { weight: 0.15, lowerIsBetter: true, displayName: 'EV/EBITDA' },
+    priceToSales: { weight: 0.10, lowerIsBetter: true, displayName: 'P/S Ratio' },
+    buybackYield: { weight: 0.10, lowerIsBetter: false, displayName: 'Buyback Yield' },
+    fcfYield: { weight: 0.10, lowerIsBetter: false, displayName: 'FCF Yield' }
   },
   growth: {
     revenueGrowth: { weight: 0.40, lowerIsBetter: false, displayName: 'Revenue Growth' },
@@ -27,10 +29,11 @@ const METRIC_CONFIG: Record<string, Record<string, { weight: number, lowerIsBett
     fcfGrowth: { weight: 0.20, lowerIsBetter: false, displayName: 'FCF Growth' }
   },
   profitability: {
-    roe: { weight: 0.35, lowerIsBetter: false, displayName: 'ROE' },
-    operatingMargin: { weight: 0.25, lowerIsBetter: false, displayName: 'Op. Margin' },
+    roe: { weight: 0.30, lowerIsBetter: false, displayName: 'ROE' },
+    operatingMargin: { weight: 0.20, lowerIsBetter: false, displayName: 'Op. Margin' },
     netMargin: { weight: 0.20, lowerIsBetter: false, displayName: 'Net Margin' },
-    ebitdaMargin: { weight: 0.20, lowerIsBetter: false, displayName: 'EBITDA Margin' }
+    ebitdaMargin: { weight: 0.15, lowerIsBetter: false, displayName: 'EBITDA Margin' },
+    sloanRatio: { weight: 0.15, lowerIsBetter: true, displayName: 'Sloan Ratio' }
   },
   risk: {
     debtToEquity: { weight: 0.35, lowerIsBetter: true, displayName: 'Debt/Equity' },
@@ -38,28 +41,63 @@ const METRIC_CONFIG: Record<string, Record<string, { weight: number, lowerIsBett
     beta: { weight: 0.15, lowerIsBetter: true, displayName: 'Beta' },
     upsidePotential: { weight: 0.35, lowerIsBetter: false, displayName: 'Analyst Upside' }
   },
+  momentum: {
+    relativeStrength: { weight: 0.60, lowerIsBetter: false, displayName: '12M Return' },
+    priceVs50MA: { weight: 0.40, lowerIsBetter: false, displayName: 'Price vs 50MA' }
+  },
   esg: {
     esgScore: { weight: 1.0, lowerIsBetter: true, displayName: 'ESG Risk Score' }
   }
 };
 
-export function calculatePercentile(value: number, peers: number[]): number {
-  if (peers.length === 0) return 50;
-  const sorted = [...peers].sort((a, b) => a - b);
-  const index = sorted.findIndex(v => v >= value);
-  if (index === -1) return 100;
-  return (index / sorted.length) * 100;
+/**
+ * Utility to calculate Z-Score for a value relative to a group
+ */
+function calculateZScore(value: number, group: number[]): number {
+  if (group.length < 2) return 0;
+  const mean = group.reduce((a, b) => a + b, 0) / group.length;
+  const variance = group.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / group.length;
+  const stdDev = Math.sqrt(variance);
+  if (stdDev === 0) return 0;
+  return (value - mean) / stdDev;
 }
 
-export function scoreStock(target: StockMetrics, peers: StockMetrics[]): ScoringResult {
+/**
+ * Sigmoid function to map Z-Score to 0-100 scale
+ */
+function sigmoidScore(zScore: number): number {
+  return (1 / (1 + Math.exp(-zScore))) * 100;
+}
+
+export function scoreStock(target: StockMetrics, peers: StockMetrics[], isRiskOff: boolean = false): ScoringResult {
   const categoryResults: Record<string, CategoryScore> = {};
   const strengths: string[] = [];
   const weaknesses: string[] = [];
   const warnings: string[] = [];
+  const triggeredGates: string[] = [];
 
-  const sectorWeights = CATEGORY_WEIGHTS[target.sector] || CATEGORY_WEIGHTS.Default;
+  // 0. Dynamic Macro Weighting
+  let sectorWeights = { ...(CATEGORY_WEIGHTS[target.sector] || CATEGORY_WEIGHTS.Default) };
+  if (isRiskOff) {
+    const shiftAmount = 0.10;
+    // Reduce Growth and Momentum
+    const growthWeight = sectorWeights.growth || 0;
+    const momentumWeight = sectorWeights.momentum || 0;
+    
+    const actualGrowthShift = Math.min(growthWeight, shiftAmount / 2);
+    const actualMomentumShift = Math.min(momentumWeight, shiftAmount / 2);
+    
+    sectorWeights.growth = (sectorWeights.growth || 0) - actualGrowthShift;
+    sectorWeights.momentum = (sectorWeights.momentum || 0) - actualMomentumShift;
+    
+    // Increase Risk and Profitability
+    sectorWeights.risk = (sectorWeights.risk || 0) + (actualGrowthShift / 2) + (actualMomentumShift / 2);
+    sectorWeights.profitability = (sectorWeights.profitability || 0) + (actualGrowthShift / 2) + (actualMomentumShift / 2);
+    
+    triggeredGates.push("Risk-Off Macro Mode Active (Defensive Weighting)");
+  }
 
-  // 1. Calculate Metric Scores
+  // 1. Calculate Metric Scores using Z-Score Normalization
   for (const [catName, metrics] of Object.entries(METRIC_CONFIG)) {
     const metricScores: MetricScore[] = [];
     let catScore = 0;
@@ -69,7 +107,7 @@ export function scoreStock(target: StockMetrics, peers: StockMetrics[]): Scoring
       let val = (target as any)[metricKey];
       if (val === null || val === undefined) continue;
 
-      // Robust Upside Potential: Cap extreme values to avoid skewing
+      // Robust Data Handling: Cap extreme values to avoid skewing
       if (metricKey === 'upsidePotential') {
         val = Math.max(-50, Math.min(200, val));
       }
@@ -79,14 +117,19 @@ export function scoreStock(target: StockMetrics, peers: StockMetrics[]): Scoring
         .filter(v => v !== null && v !== undefined)
         .map(v => metricKey === 'upsidePotential' ? Math.max(-50, Math.min(200, v)) : v);
       
-      let percentile = calculatePercentile(val, peerValues);
-      let score = config.lowerIsBetter ? 100 - percentile : percentile;
+      const zScore = calculateZScore(val, peerValues);
+      let score = sigmoidScore(zScore);
+      
+      // Flip score if lower is better
+      if (config.lowerIsBetter) {
+        score = 100 - score;
+      }
 
       metricScores.push({
         name: metricKey,
         displayName: config.displayName,
         rawValue: val,
-        percentile,
+        percentile: null, // Percentile replaced by Z-score logic
         score,
         weight: config.weight
       });
@@ -94,8 +137,8 @@ export function scoreStock(target: StockMetrics, peers: StockMetrics[]): Scoring
       catScore += score * config.weight;
       totalWeightUsed += config.weight;
 
-      if (score > 88) strengths.push(`${config.displayName} is elite (${val}${metricKey.includes('Growth') || metricKey.includes('Margin') || metricKey === 'roe' ? '%' : ''})`);
-      if (score < 20) weaknesses.push(`${config.displayName} is a major risk (${val})`);
+      if (score > 85) strengths.push(`${config.displayName} is elite (${typeof val === 'number' ? (metricKey.includes('Ratio') || metricKey === 'beta' || metricKey === 'priceVs50MA' ? val.toFixed(2) : val.toFixed(1)) : val})`);
+      if (score < 20) weaknesses.push(`${config.displayName} is a major risk (${typeof val === 'number' ? (metricKey.includes('Ratio') || metricKey === 'beta' || metricKey === 'priceVs50MA' ? val.toFixed(2) : val.toFixed(1)) : val})`);
     }
 
     if (totalWeightUsed > 0) {
@@ -113,26 +156,26 @@ export function scoreStock(target: StockMetrics, peers: StockMetrics[]): Scoring
     };
   }
 
-  // 2. Advanced Contextual Adjustments
-  // Growth-Valuation Reconciliation
-  if (categoryResults.valuation.score < 35 && categoryResults.growth.score > 80) {
-    const adj = Math.min((categoryResults.growth.score - 80) * 0.5, 20);
-    categoryResults.valuation.score += adj;
-    warnings.push(`Valuation premium justified by hyper-growth (+${adj.toFixed(1)}).`);
+  // 2. Institutional Logic Gates (Conditional Overrides)
+  
+  // Forensic Accounting: Sloan Ratio
+  if (target.sloanRatio && target.sloanRatio > 0.10) {
+    categoryResults.profitability.score *= 0.85;
+    triggeredGates.push("High Sloan Ratio (Earnings Quality Penalty)");
   }
 
-  // Profitability-Risk Synergy
-  if (categoryResults.profitability.score > 85 && categoryResults.risk.score > 70) {
-    const boost = 5;
-    categoryResults.profitability.score = Math.min(100, categoryResults.profitability.score + boost);
-    warnings.push(`Quality premium applied for low-risk profitability.`);
+  // Quality Multiplier: Rule of 40
+  const revenueGrowth = target.revenueGrowth || 0;
+  const netMargin = target.netMargin || 0;
+  if (revenueGrowth + netMargin > 40) {
+    categoryResults.profitability.score = Math.min(100, categoryResults.profitability.score * 1.15);
+    triggeredGates.push("Rule of 40 Triggered (Quality Boost)");
   }
 
-  // Financial Distress Warning
-  if (target.debtToEquity && target.debtToEquity > 3.0 && target.currentRatio && target.currentRatio < 0.7) {
-    const penalty = 25;
-    categoryResults.risk.score = Math.max(0, categoryResults.risk.score - penalty);
-    warnings.push(`Severe liquidity and leverage warning (-${penalty}).`);
+  // Value Trap Penalty
+  if (categoryResults.valuation.score > 80 && categoryResults.momentum.score < 20) {
+    categoryResults.valuation.score *= 0.7;
+    triggeredGates.push("Value Trap Detected (Valuation Penalty)");
   }
 
   // 3. Final Score Calculation
@@ -141,9 +184,39 @@ export function scoreStock(target: StockMetrics, peers: StockMetrics[]): Scoring
     finalScore += cat.score * cat.weight;
   }
 
+  // Shareholder Yield Boost
+  const divYield = target.dividendYield || 0;
+  const buybackYield = target.buybackYield || 0;
+  if (divYield + buybackYield > 0.05) {
+    finalScore = Math.min(100, finalScore * 1.1);
+    triggeredGates.push("High Shareholder Yield (Capital Return Boost)");
+  }
+
+  // Zombie Cap: Liquidity/Solvency Circuit Breaker
+  const interestCoverage = target.interestCoverageRatio || 100; // Default to safe if missing
+  const currentRatio = target.currentRatio || 2.0; // Default to safe if missing
+  if (interestCoverage < 1.5 || currentRatio < 0.8) {
+    if (finalScore > 40) {
+      finalScore = 40;
+      triggeredGates.push("Zombie Cap Applied (Solvency Risk)");
+    }
+  }
+
   // 4. Summary Generation
   const rating = finalScore >= 85 ? "Strong Buy" : finalScore >= 70 ? "Buy" : finalScore >= 55 ? "Hold" : finalScore >= 40 ? "Sell" : "Strong Sell";
-  const summary = `${target.ticker} (${target.sector}) is rated as a ${rating.toUpperCase()} with a composite score of ${finalScore.toFixed(1)}/100. ${strengths[0] || 'Balanced fundamental profile'}.`;
+  let summary = `${target.ticker} (${target.sector}) is rated as a ${rating.toUpperCase()} with a composite score of ${finalScore.toFixed(1)}/100. ${strengths[0] || 'Balanced fundamental profile'}.`;
+  
+  // Forensic/Cash Machine Mentions
+  if (target.fcfYield && target.fcfYield > 0.08) {
+    summary += " This asset is a verified 'Cash Machine' with exceptional FCF yield.";
+  }
+  if (target.sloanRatio && target.sloanRatio > 0.10) {
+    summary += " WARNING: Elevated Sloan Ratio suggests significant 'Accounting Risk'.";
+  }
+
+  if (triggeredGates.length > 0) {
+    summary += ` Institutional Gates: ${triggeredGates.join(', ')}.`;
+  }
 
   return {
     ticker: target.ticker,
@@ -158,7 +231,7 @@ export function scoreStock(target: StockMetrics, peers: StockMetrics[]): Scoring
     summary,
     strengths: strengths.slice(0, 3),
     weaknesses: weaknesses.slice(0, 3),
-    warnings,
+    warnings: [...warnings, ...triggeredGates],
     timestamp: new Date().toISOString()
   };
 }

@@ -1,4 +1,7 @@
-import { StockMetrics } from "../types";
+import { StockMetrics, CategoryScore, MetricScore } from "../types";
+import { GoogleGenAI } from "@google/genai";
+
+const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
 
 async function fetchWithTimeout(resource: string, options: any = {}) {
   const { timeout = 15000, retries = 2 } = options;
@@ -95,5 +98,29 @@ export async function fetchStockNews(symbol: string): Promise<any[]> {
   } catch (error) {
     console.error(`Error fetching news for ${symbol}:`, error);
     return [];
+  }
+}
+
+export async function getMetricExplanation(ticker: string, cat: CategoryScore, metric?: MetricScore): Promise<string> {
+  const prompt = `You are a professional quantitative analyst. Explain the following financial metric for ${ticker}.
+  Category: ${cat.displayName} (Category Score: ${cat.score.toFixed(1)}/100)
+  ${metric ? `Metric: ${metric.displayName} (Metric Score: ${metric.score?.toFixed(1)}/100, Raw Value: ${metric.rawValue})` : ""}
+  
+  Explain:
+  1. What this metric/category means in simple but professional terms.
+  2. Why this stock received this specific score (high, low, or average) relative to its peers.
+  3. The institutional significance of this score for an investor.
+  
+  Keep it concise (2-3 short paragraphs). Use professional terminology.`;
+
+  try {
+    const response = await ai.models.generateContent({
+      model: "gemini-2.0-flash-exp",
+      contents: [{ parts: [{ text: prompt }] }],
+    });
+    return response.text || "Unable to generate explanation at this time.";
+  } catch (error) {
+    console.error("Gemini error:", error);
+    return "Failed to generate AI explanation. Please check your connection.";
   }
 }

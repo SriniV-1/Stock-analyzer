@@ -17,7 +17,8 @@ import {
   Globe,
   Database,
   TrendingUp,
-  Newspaper
+  Newspaper,
+  X
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
@@ -35,9 +36,9 @@ import {
 } from 'recharts';
 import { Virtuoso } from 'react-virtuoso';
 import Markdown from 'react-markdown';
-import { fetchStockMetrics, fetchPeers, fetchTopScoredStocks, getStockDetails, fetchStockHistory, fetchStockNews } from './services/stockService';
+import { fetchStockMetrics, fetchPeers, fetchTopScoredStocks, getStockDetails, fetchStockHistory, fetchStockNews, getMetricExplanation } from './services/stockService';
 import { scoreStock } from './services/scoringEngine';
-import { StockMetrics, ScoringResult, NewsArticle } from './types';
+import { StockMetrics, ScoringResult, NewsArticle, CategoryScore, MetricScore } from './types';
 import { cn } from './utils';
 
 
@@ -51,6 +52,10 @@ export default function App() {
   const [peerMetrics, setPeerMetrics] = useState<StockMetrics[]>([]);
   const [historyData, setHistoryData] = useState<{ date: string, value: number }[]>([]);
   const [news, setNews] = useState<NewsArticle[]>([]);
+  const [isRiskOff, setIsRiskOff] = useState(false);
+  const [selectedMetric, setSelectedMetric] = useState<{ cat: CategoryScore, metric?: MetricScore } | null>(null);
+  const [explanation, setExplanation] = useState<string | null>(null);
+  const [explaining, setExplaining] = useState(false);
 
   const processStock = useCallback(async (ticker: string) => {
     try {
@@ -58,7 +63,7 @@ export default function App() {
       if (!metrics) return null;
       const peers = await fetchPeers(metrics.industry).catch(() => []);
       return {
-        result: scoreStock(metrics, [metrics, ...peers]),
+        result: scoreStock(metrics, [metrics, ...peers], isRiskOff),
         peers: [metrics, ...peers]
       };
     } catch (error) {
@@ -144,6 +149,24 @@ export default function App() {
       handleSelectResult(scoredStocks[0]);
     }
   }, [scoredStocks, selectedResult, handleSelectResult]);
+
+  useEffect(() => {
+    if (scoredStocks.length > 0) {
+      const updated = scoredStocks.map(s => {
+        const metrics = peerMetrics.find(p => p.ticker === s.ticker);
+        if (metrics) {
+          return scoreStock(metrics, peerMetrics, isRiskOff);
+        }
+        return s;
+      });
+      setScoredStocks(updated.sort((a, b) => b.finalScore - a.finalScore));
+      
+      if (selectedResult) {
+        const updatedSelected = updated.find(u => u.ticker === selectedResult.ticker);
+        if (updatedSelected) setSelectedResult(updatedSelected);
+      }
+    }
+  }, [isRiskOff]);
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -233,7 +256,29 @@ export default function App() {
           </div>
         </div>
         
-        <form onSubmit={handleSearch} className="flex w-full md:w-auto gap-3">
+        <div className="flex items-center gap-4">
+          <div className="flex items-center gap-2 bg-black/40 p-1.5 rounded-xl border border-white/[0.05]">
+            <button 
+              onClick={() => setIsRiskOff(false)}
+              className={cn(
+                "px-4 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all",
+                !isRiskOff ? "bg-app-accent text-black shadow-[0_0_15px_rgba(16,185,129,0.2)]" : "text-gray-500 hover:text-gray-300"
+              )}
+            >
+              Risk-On
+            </button>
+            <button 
+              onClick={() => setIsRiskOff(true)}
+              className={cn(
+                "px-4 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all",
+                isRiskOff ? "bg-app-danger text-white shadow-[0_0_15px_rgba(239,68,68,0.2)]" : "text-gray-500 hover:text-gray-300"
+              )}
+            >
+              Risk-Off
+            </button>
+          </div>
+
+          <form onSubmit={handleSearch} className="flex w-full md:w-auto gap-3">
           <div className="relative flex-1 md:w-96 group">
             <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500 group-focus-within:text-app-accent transition-colors" />
             <input 
@@ -252,7 +297,8 @@ export default function App() {
             Analyze
           </button>
         </form>
-      </header>
+      </div>
+    </header>
 
       <main className="grid grid-cols-1 lg:grid-cols-12 min-h-[calc(100vh-80px)] relative z-10">
         {/* Left Panel: Scored List */}
@@ -326,12 +372,20 @@ export default function App() {
                 {/* Categories Grid */}
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-10">
                   {Object.values(selectedResult.categories).map(cat => (
-                    <div key={cat.category} className="glass-3d p-6 rounded-2xl relative group hover:border-app-accent/20 transition-all duration-500">
+                    <div 
+                      key={cat.category} 
+                      onClick={() => {
+                        setSelectedMetric({ cat });
+                        setExplanation(null);
+                      }}
+                      className="glass-3d p-6 rounded-2xl relative group hover:border-app-accent/20 transition-all duration-500 cursor-pointer"
+                    >
                       <div className="absolute top-4 right-4 p-2 bg-white/[0.03] rounded-lg opacity-30 group-hover:opacity-100 transition-opacity">
                         {cat.category === 'valuation' && <DollarSign className="w-3.5 h-3.5" />}
                         {cat.category === 'growth' && <Zap className="w-3.5 h-3.5" />}
                         {cat.category === 'profitability' && <BarChart3 className="w-3.5 h-3.5" />}
                         {cat.category === 'risk' && <Shield className="w-3.5 h-3.5" />}
+                        {cat.category === 'momentum' && <TrendingUp className="w-3.5 h-3.5" />}
                         {cat.category === 'esg' && <Globe className="w-3.5 h-3.5" />}
                       </div>
                       <p className="text-[9px] uppercase tracking-[0.2em] text-gray-500 mb-4 font-black">{cat.displayName}</p>
@@ -341,7 +395,15 @@ export default function App() {
                       </div>
                       <div className="space-y-5">
                         {cat.metrics.map(m => (
-                          <div key={m.name} className="group/metric">
+                          <div 
+                            key={m.name} 
+                            className="group/metric cursor-help"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedMetric({ cat, metric: m });
+                              setExplanation(null);
+                            }}
+                          >
                             <div className="flex justify-between text-[9px] uppercase tracking-widest mb-2 font-bold">
                               <span className="text-gray-500 group-hover/metric:text-gray-300 transition-colors">{m.displayName}</span>
                               <span className={cn(
@@ -349,8 +411,8 @@ export default function App() {
                                 m.score! > 70 ? "text-app-accent" : m.score! < 30 ? "text-app-danger-mellow" : "text-white"
                               )}>
                                 {m.rawValue !== null ? (
-                                  m.name.includes('Growth') || m.name.includes('Margin') || m.name === 'roe' || m.name === 'upsidePotential' 
-                                    ? `${m.rawValue.toFixed(1)}%` 
+                                  m.name.includes('Growth') || m.name.includes('Margin') || m.name === 'roe' || m.name === 'upsidePotential' || m.name === 'relativeStrength' || m.name === 'buybackYield' || m.name === 'fcfYield' || m.name === 'sloanRatio'
+                                    ? `${(m.rawValue * (m.name === 'relativeStrength' || m.name === 'buybackYield' || m.name === 'fcfYield' ? 100 : 1)).toFixed(1)}%` 
                                     : m.rawValue > 1000000 
                                       ? `${(m.rawValue / 1000000000).toFixed(1)}B` 
                                       : m.rawValue.toFixed(2)
@@ -677,7 +739,85 @@ export default function App() {
           <span>© 2026 EquityLens Intelligence</span>
           <span className="text-app-accent-mellow">Secure Terminal</span>
         </div>
-      </footer>
+        {/* Metric Explanation Modal */}
+      <AnimatePresence>
+        {selectedMetric && (
+          <div className="fixed inset-0 z-[100] flex items-center justify-center p-6 bg-black/80 backdrop-blur-sm">
+            <motion.div 
+              initial={{ opacity: 0, scale: 0.9, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.9, y: 20 }}
+              className="glass-3d w-full max-w-2xl p-10 rounded-3xl relative overflow-hidden"
+            >
+              <div className="absolute top-0 right-0 w-64 h-64 bg-app-accent/5 blur-[100px] -mr-32 -mt-32 rounded-full"></div>
+              
+              <button 
+                onClick={() => setSelectedMetric(null)}
+                className="absolute top-6 right-6 p-2 text-gray-500 hover:text-white transition-colors"
+              >
+                <X className="w-6 h-6" />
+              </button>
+
+              <div className="relative z-10">
+                <div className="flex items-center gap-4 mb-8">
+                  <div className="w-12 h-12 bg-app-accent/10 rounded-xl flex items-center justify-center border border-app-accent/20">
+                    {selectedMetric.cat.category === 'valuation' && <DollarSign className="w-6 h-6 text-app-accent" />}
+                    {selectedMetric.cat.category === 'growth' && <Zap className="w-6 h-6 text-app-accent" />}
+                    {selectedMetric.cat.category === 'profitability' && <BarChart3 className="w-6 h-6 text-app-accent" />}
+                    {selectedMetric.cat.category === 'risk' && <Shield className="w-6 h-6 text-app-accent" />}
+                    {selectedMetric.cat.category === 'momentum' && <TrendingUp className="w-6 h-6 text-app-accent" />}
+                    {selectedMetric.cat.category === 'esg' && <Globe className="w-6 h-6 text-app-accent" />}
+                  </div>
+                  <div>
+                    <h2 className="text-2xl font-black text-white tracking-tighter uppercase">
+                      {selectedMetric.metric ? selectedMetric.metric.displayName : selectedMetric.cat.displayName}
+                    </h2>
+                    <p className="text-[10px] text-app-accent font-black tracking-[0.2em] uppercase">
+                      Current Score: {selectedMetric.metric ? selectedMetric.metric.score?.toFixed(1) : selectedMetric.cat.score.toFixed(1)}/100
+                    </p>
+                  </div>
+                </div>
+
+                <div className="min-h-[200px] flex flex-col justify-center">
+                  {!explanation && !explaining && (
+                    <button 
+                      onClick={async () => {
+                        setExplaining(true);
+                        const text = await getMetricExplanation(selectedResult!.ticker, selectedMetric.cat, selectedMetric.metric);
+                        setExplanation(text);
+                        setExplaining(false);
+                      }}
+                      className="btn-3d text-white px-8 py-4 rounded-xl text-xs font-black uppercase tracking-widest hover:bg-app-accent hover:text-black self-center"
+                    >
+                      Generate AI Intelligence Report
+                    </button>
+                  )}
+
+                  {explaining && (
+                    <div className="flex flex-col items-center gap-6 py-10">
+                      <Loader2 className="w-10 h-10 animate-spin text-app-accent" />
+                      <p className="text-[10px] uppercase tracking-[0.3em] text-gray-500 font-bold animate-pulse">Consulting Neural Network...</p>
+                    </div>
+                  )}
+
+                  {explanation && (
+                    <motion.div 
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      className="prose prose-invert prose-sm max-w-none"
+                    >
+                      <div className="text-gray-300 leading-relaxed space-y-4 text-sm font-medium">
+                        <Markdown>{explanation}</Markdown>
+                      </div>
+                    </motion.div>
+                  )}
+                </div>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+    </footer>
     </div>
   );
 }

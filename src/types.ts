@@ -28,11 +28,24 @@ export interface StockMetrics {
   // Risk & Analyst
   debtToEquity: number | null;
   currentRatio: number | null;
+  interestCoverageRatio: number | null;
   beta: number | null;
   dividendYield: number | null;
+  buybackYield: number | null;
+  fcfYield: number | null;
+  sloanRatio: number | null;
   analystTarget: number | null;
   upsidePotential: number | null;
   esgScore: number | null;
+
+  // Momentum
+  relativeStrength: number | null;
+  priceVs50MA: number | null;
+  
+  // Forensic raw data
+  netIncome: number | null;
+  freeCashFlow: number | null;
+  totalAssets: number | null;
 }
 
 export interface MetricScore {
