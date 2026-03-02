@@ -73,14 +73,25 @@ export async function fetchTopScoredStocks(): Promise<string[]> {
   }
 }
 
+export async function searchStocks(query: string): Promise<{ ticker: string, name: string }[]> {
+  try {
+    const response = await fetchWithTimeout(`/api/search?q=${encodeURIComponent(query)}`);
+    if (!response.ok) return [];
+    return await response.json();
+  } catch (error) {
+    console.error('Search error:', error);
+    return [];
+  }
+}
+
 export async function getStockDetails(symbol: string): Promise<string> {
   return `Fundamental analysis for ${symbol} is based on real-time data from Yahoo Finance. This includes valuation metrics, growth trajectories, and profitability margins. The score is calculated using a proprietary neural-weighted algorithm that balances growth potential against valuation risks.`;
 }
 
-export async function fetchStockHistory(symbol: string): Promise<{ date: string, value: number }[]> {
+export async function fetchStockHistory(symbol: string, range: string = '1y'): Promise<{ date: string, value: number }[]> {
   if (!symbol || typeof symbol !== 'string') return [];
   try {
-    const response = await fetchWithTimeout(`/api/stock/${symbol}/history`);
+    const response = await fetchWithTimeout(`/api/stock/${symbol}/history?range=${range}`);
     if (!response.ok) return [];
     return await response.json();
   } catch (error) {
@@ -101,21 +112,30 @@ export async function fetchStockNews(symbol: string): Promise<any[]> {
   }
 }
 
-export async function getMetricExplanation(ticker: string, cat: CategoryScore, metric?: MetricScore): Promise<string> {
-  const prompt = `You are a professional quantitative analyst. Explain the following financial metric for ${ticker}.
-  Category: ${cat.displayName} (Category Score: ${cat.score.toFixed(1)}/100)
-  ${metric ? `Metric: ${metric.displayName} (Metric Score: ${metric.score?.toFixed(1)}/100, Raw Value: ${metric.rawValue})` : ""}
+export async function getMetricExplanation(ticker: string, cat: CategoryScore, metric?: MetricScore, isRiskOff: boolean = false): Promise<string> {
+  const prompt = `You are a professional quantitative analyst for a high-frequency trading firm. Provide a deep-dive intelligence report for ${ticker}.
   
-  Explain:
-  1. What this metric/category means in simple but professional terms.
-  2. Why this stock received this specific score (high, low, or average) relative to its peers.
-  3. The institutional significance of this score for an investor.
+  CONTEXT:
+  - Category: ${cat.displayName} (Category Score: ${cat.score.toFixed(1)}/100, Sector Weight: ${(cat.weight * 100).toFixed(1)}%)
+  - Macro Mode: ${isRiskOff ? "RISK-OFF (Defensive weighting active)" : "RISK-ON (Aggressive growth weighting active)"}
+  ${metric ? `- Metric: ${metric.displayName} (Metric Score: ${metric.score?.toFixed(1)}/100, Raw Value: ${metric.rawValue})` : ""}
   
-  Keep it concise (2-3 short paragraphs). Use professional terminology.`;
+  SCORING METHODOLOGY:
+  Scores are calculated using Z-Score Normalization against a peer group of similar assets, then mapped through a sigmoid function to a 0-100 scale. 
+  - A score of 50 means the asset is exactly at the peer average.
+  - A score > 80 means the asset is in the top decile (exceptional).
+  - A score < 20 means the asset is in the bottom decile (critical risk).
+  
+  STRUCTURE YOUR RESPONSE:
+  1. **Neural Logic (Why this score?)**: Explain the specific quantitative reason for this score. Mention if it's above/below peer average and how the raw value of ${metric?.rawValue || 'the category'} drives the ${metric?.score?.toFixed(1) || cat.score.toFixed(1)} result.
+  2. **Market Impact**: How this specific performance affects the overall valuation or risk profile of ${ticker}.
+  3. **Institutional Verdict**: A one-sentence high-conviction takeaway.
+  
+  Keep the response concise, data-driven, and professional. Use markdown formatting.`;
 
   try {
     const response = await ai.models.generateContent({
-      model: "gemini-2.0-flash-exp",
+      model: "gemini-3-flash-preview",
       contents: [{ parts: [{ text: prompt }] }],
     });
     return response.text || "Unable to generate explanation at this time.";

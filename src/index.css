@@ -35,6 +35,19 @@
   .input-3d {
     @apply bg-black/40 border border-white/[0.05] shadow-inner focus:border-app-accent/40 transition-all text-white placeholder:text-gray-500;
   }
+
+  .scrollbar-thin::-webkit-scrollbar {
+    width: 4px;
+  }
+  .scrollbar-thin::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .scrollbar-thin::-webkit-scrollbar-thumb {
+    @apply bg-app-accent/20 rounded-full;
+  }
+  .scrollbar-thin::-webkit-scrollbar-thumb:hover {
+    @apply bg-app-accent/40;
+  }
 }
 
 .prose {

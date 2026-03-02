@@ -42,6 +42,10 @@ export interface StockMetrics {
   relativeStrength: number | null;
   priceVs50MA: number | null;
   
+  // Forecasts
+  prediction1Month: number | null;
+  prediction1Year: number | null;
+  
   // Forensic raw data
   netIncome: number | null;
   freeCashFlow: number | null;

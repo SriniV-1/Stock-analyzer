@@ -47,6 +47,10 @@ const METRIC_CONFIG: Record<string, Record<string, { weight: number, lowerIsBett
   },
   esg: {
     esgScore: { weight: 1.0, lowerIsBetter: true, displayName: 'ESG Risk Score' }
+  },
+  forecast: {
+    prediction1Month: { weight: 0.50, lowerIsBetter: false, displayName: '1M Forecast' },
+    prediction1Year: { weight: 0.50, lowerIsBetter: false, displayName: '1Y Forecast' }
   }
 };
 
@@ -137,8 +141,8 @@ export function scoreStock(target: StockMetrics, peers: StockMetrics[], isRiskOf
       catScore += score * config.weight;
       totalWeightUsed += config.weight;
 
-      if (score > 85) strengths.push(`${config.displayName} is elite (${typeof val === 'number' ? (metricKey.includes('Ratio') || metricKey === 'beta' || metricKey === 'priceVs50MA' ? val.toFixed(2) : val.toFixed(1)) : val})`);
-      if (score < 20) weaknesses.push(`${config.displayName} is a major risk (${typeof val === 'number' ? (metricKey.includes('Ratio') || metricKey === 'beta' || metricKey === 'priceVs50MA' ? val.toFixed(2) : val.toFixed(1)) : val})`);
+      if (score > 75) strengths.push(`${config.displayName} is a key strength (${typeof val === 'number' ? (metricKey.includes('Ratio') || metricKey === 'beta' || metricKey === 'priceVs50MA' ? val.toFixed(2) : val.toFixed(1)) : val})`);
+      if (score < 40) weaknesses.push(`${config.displayName} is a relative weakness (${typeof val === 'number' ? (metricKey.includes('Ratio') || metricKey === 'beta' || metricKey === 'priceVs50MA' ? val.toFixed(2) : val.toFixed(1)) : val})`);
     }
 
     if (totalWeightUsed > 0) {
@@ -161,7 +165,9 @@ export function scoreStock(target: StockMetrics, peers: StockMetrics[], isRiskOf
   // Forensic Accounting: Sloan Ratio
   if (target.sloanRatio && target.sloanRatio > 0.10) {
     categoryResults.profitability.score *= 0.85;
-    triggeredGates.push("High Sloan Ratio (Earnings Quality Penalty)");
+    const msg = "High Sloan Ratio (Earnings Quality Penalty)";
+    triggeredGates.push(msg);
+    weaknesses.push(msg);
   }
 
   // Quality Multiplier: Rule of 40
@@ -169,13 +175,17 @@ export function scoreStock(target: StockMetrics, peers: StockMetrics[], isRiskOf
   const netMargin = target.netMargin || 0;
   if (revenueGrowth + netMargin > 40) {
     categoryResults.profitability.score = Math.min(100, categoryResults.profitability.score * 1.15);
-    triggeredGates.push("Rule of 40 Triggered (Quality Boost)");
+    const msg = "Rule of 40 Triggered (Quality Boost)";
+    triggeredGates.push(msg);
+    strengths.push(msg);
   }
 
   // Value Trap Penalty
   if (categoryResults.valuation.score > 80 && categoryResults.momentum.score < 20) {
     categoryResults.valuation.score *= 0.7;
-    triggeredGates.push("Value Trap Detected (Valuation Penalty)");
+    const msg = "Value Trap Detected (Valuation Penalty)";
+    triggeredGates.push(msg);
+    weaknesses.push(msg);
   }
 
   // 3. Final Score Calculation
@@ -189,7 +199,9 @@ export function scoreStock(target: StockMetrics, peers: StockMetrics[], isRiskOf
   const buybackYield = target.buybackYield || 0;
   if (divYield + buybackYield > 0.05) {
     finalScore = Math.min(100, finalScore * 1.1);
-    triggeredGates.push("High Shareholder Yield (Capital Return Boost)");
+    const msg = "High Shareholder Yield (Capital Return Boost)";
+    triggeredGates.push(msg);
+    strengths.push(msg);
   }
 
   // Zombie Cap: Liquidity/Solvency Circuit Breaker
@@ -198,7 +210,9 @@ export function scoreStock(target: StockMetrics, peers: StockMetrics[], isRiskOf
   if (interestCoverage < 1.5 || currentRatio < 0.8) {
     if (finalScore > 40) {
       finalScore = 40;
-      triggeredGates.push("Zombie Cap Applied (Solvency Risk)");
+      const msg = "Zombie Cap Applied (Solvency Risk)";
+      triggeredGates.push(msg);
+      weaknesses.push(msg);
     }
   }
 
@@ -213,10 +227,19 @@ export function scoreStock(target: StockMetrics, peers: StockMetrics[], isRiskOf
   if (target.sloanRatio && target.sloanRatio > 0.10) {
     summary += " WARNING: Elevated Sloan Ratio suggests significant 'Accounting Risk'.";
   }
+  if (target.esgScore !== null && target.esgScore < 15) {
+    summary += " The asset demonstrates industry-leading ESG performance (Low Risk).";
+  } else if (target.esgScore !== null && target.esgScore > 35) {
+    summary += " WARNING: Elevated ESG Risk profile detected.";
+  }
 
   if (triggeredGates.length > 0) {
     summary += ` Institutional Gates: ${triggeredGates.join(', ')}.`;
   }
+
+  // Deduplicate strengths/weaknesses at the very end
+  const uniqueStrengths = Array.from(new Set(strengths));
+  const uniqueWeaknesses = Array.from(new Set(weaknesses));
 
   return {
     ticker: target.ticker,
@@ -229,8 +252,8 @@ export function scoreStock(target: StockMetrics, peers: StockMetrics[], isRiskOf
     finalScore,
     categories: categoryResults,
     summary,
-    strengths: strengths.slice(0, 3),
-    weaknesses: weaknesses.slice(0, 3),
+    strengths: uniqueStrengths.slice(0, 4),
+    weaknesses: uniqueWeaknesses.slice(0, 4),
     warnings: [...warnings, ...triggeredGates],
     timestamp: new Date().toISOString()
   };

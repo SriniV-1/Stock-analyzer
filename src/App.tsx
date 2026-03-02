@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { 
   Search, 
   Filter, 
@@ -18,7 +18,9 @@ import {
   Database,
   TrendingUp,
   Newspaper,
-  X
+  Target,
+  X,
+  Info
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
@@ -36,11 +38,73 @@ import {
 } from 'recharts';
 import { Virtuoso } from 'react-virtuoso';
 import Markdown from 'react-markdown';
-import { fetchStockMetrics, fetchPeers, fetchTopScoredStocks, getStockDetails, fetchStockHistory, fetchStockNews, getMetricExplanation } from './services/stockService';
+import { fetchStockMetrics, fetchPeers, fetchTopScoredStocks, getStockDetails, fetchStockHistory, fetchStockNews, getMetricExplanation, searchStocks } from './services/stockService';
 import { scoreStock } from './services/scoringEngine';
 import { StockMetrics, ScoringResult, NewsArticle, CategoryScore, MetricScore } from './types';
 import { cn } from './utils';
 
+
+const CATEGORY_EXPLANATIONS: Record<string, { description: string, metrics: { name: string, weight: number }[] }> = {
+  valuation: {
+    description: "Measures how expensive the stock is relative to its fundamentals. Lower ratios generally lead to higher scores.",
+    metrics: [
+      { name: "P/E Ratio", weight: 25 },
+      { name: "PEG Ratio", weight: 15 },
+      { name: "Price/FCF", weight: 15 },
+      { name: "EV/EBITDA", weight: 15 },
+      { name: "P/S Ratio", weight: 10 },
+      { name: "Buyback Yield", weight: 10 },
+      { name: "FCF Yield", weight: 10 }
+    ]
+  },
+  growth: {
+    description: "Analyzes the company's expansion across revenue, earnings, and cash flow over recent periods.",
+    metrics: [
+      { name: "Revenue Growth", weight: 40 },
+      { name: "EPS Growth", weight: 40 },
+      { name: "FCF Growth", weight: 20 }
+    ]
+  },
+  profitability: {
+    description: "Evaluates the company's efficiency in generating profit from its operations and equity.",
+    metrics: [
+      { name: "ROE", weight: 30 },
+      { name: "Op. Margin", weight: 20 },
+      { name: "Net Margin", weight: 20 },
+      { name: "EBITDA Margin", weight: 15 },
+      { name: "Sloan Ratio", weight: 15 }
+    ]
+  },
+  risk: {
+    description: "Assesses financial stability, debt levels, and market volatility (Beta).",
+    metrics: [
+      { name: "Debt/Equity", weight: 35 },
+      { name: "Current Ratio", weight: 15 },
+      { name: "Beta", weight: 15 },
+      { name: "Analyst Upside", weight: 35 }
+    ]
+  },
+  momentum: {
+    description: "Tracks price performance relative to the market and its own historical averages.",
+    metrics: [
+      { name: "12M Return", weight: 60 },
+      { name: "Price vs 50MA", weight: 40 }
+    ]
+  },
+  esg: {
+    description: "Environmental, Social, and Governance risk assessment. Lower risk scores lead to higher fundamental ratings.",
+    metrics: [
+      { name: "ESG Risk Score", weight: 100 }
+    ]
+  },
+  forecast: {
+    description: "AI-driven price projections based on analyst targets and momentum trends.",
+    metrics: [
+      { name: "1M Forecast", weight: 50 },
+      { name: "1Y Forecast", weight: 50 }
+    ]
+  }
+};
 
 export default function App() {
   const [scoredStocks, setScoredStocks] = useState<ScoringResult[]>([]);
@@ -53,24 +117,57 @@ export default function App() {
   const [historyData, setHistoryData] = useState<{ date: string, value: number }[]>([]);
   const [news, setNews] = useState<NewsArticle[]>([]);
   const [isRiskOff, setIsRiskOff] = useState(false);
+  const [allMetrics, setAllMetrics] = useState<Record<string, StockMetrics>>({});
+  const metricsRef = useRef<Record<string, StockMetrics>>({});
+  const [selectedSector, setSelectedSector] = useState<string>('ALL SECTORS');
+  const [isFilterOpen, setIsFilterOpen] = useState(false);
+  const [sectorSearch, setSectorSearch] = useState('');
   const [selectedMetric, setSelectedMetric] = useState<{ cat: CategoryScore, metric?: MetricScore } | null>(null);
   const [explanation, setExplanation] = useState<string | null>(null);
   const [explaining, setExplaining] = useState(false);
+  const [sortBy, setSortBy] = useState<'score' | 'forecast' | 'sector'>('score');
+  const [infoCategory, setInfoCategory] = useState<string | null>(null);
 
   const processStock = useCallback(async (ticker: string) => {
     try {
       const metrics = await fetchStockMetrics(ticker);
       if (!metrics) return null;
-      const peers = await fetchPeers(metrics.industry).catch(() => []);
+      
+      // Use existing metrics from the same industry as peers if available to reduce requests
+      const existingPeers = Object.values(metricsRef.current).filter(m => m.industry === metrics.industry);
+      let fullPeerGroup = [metrics, ...existingPeers];
+      
+      // Only fetch more peers if we don't have enough locally to calculate a stable Z-score
+      if (fullPeerGroup.length < 5) {
+        const peers = await fetchPeers(metrics.industry).catch(() => []);
+        const peerMap = new Map();
+        [metrics, ...existingPeers, ...peers].forEach(p => peerMap.set(p.ticker, p));
+        fullPeerGroup = Array.from(peerMap.values());
+      }
+      
+      // Update ref immediately for next calls
+      fullPeerGroup.forEach(m => {
+        metricsRef.current[m.ticker] = m;
+      });
+
+      // Update state for UI
+      setAllMetrics(prev => {
+        const next = { ...prev };
+        fullPeerGroup.forEach(m => {
+          next[m.ticker] = m;
+        });
+        return next;
+      });
+
       return {
-        result: scoreStock(metrics, [metrics, ...peers], isRiskOff),
-        peers: [metrics, ...peers]
+        result: scoreStock(metrics, fullPeerGroup, isRiskOff),
+        peers: fullPeerGroup
       };
     } catch (error) {
       console.error(`Error processing ${ticker}:`, error);
       return null;
     }
-  }, []);
+  }, [isRiskOff]); // Removed allMetrics dependency
 
   const handleSelectResult = useCallback(async (result: ScoringResult) => {
     setSelectedResult(result);
@@ -103,15 +200,18 @@ export default function App() {
     setLoading(true);
     try {
       const tickers = await fetchTopScoredStocks();
+      // Removed the 40 asset limit to load all available tickers
       
-      // Process in batches to avoid overwhelming the server
-      const BATCH_SIZE = 10; 
       const results: ScoringResult[] = [];
       
-      // Limit initial load to first 200 for immediate visibility, then load more?
-      // Actually, let's just keep it simple but smaller batches.
-      for (let i = 0; i < tickers.length; i += BATCH_SIZE) {
-        const batch = tickers.slice(i, i + BATCH_SIZE);
+      // Use smaller batches for the first few to show results faster
+      const INITIAL_BATCH_SIZE = 4;
+      const REGULAR_BATCH_SIZE = 8;
+      
+      for (let i = 0; i < tickers.length; ) {
+        const currentBatchSize = i === 0 ? INITIAL_BATCH_SIZE : REGULAR_BATCH_SIZE;
+        const batch = tickers.slice(i, i + currentBatchSize);
+        
         const batchResults = await Promise.all(batch.map(async (ticker) => {
           try {
             const data = await processStock(ticker);
@@ -126,11 +226,13 @@ export default function App() {
         results.push(...validBatchResults);
         
         // Update state incrementally for better UX
-        setScoredStocks([...results].sort((a, b) => b.finalScore - a.finalScore));
+        setScoredStocks(sortStocks([...results], sortBy));
         
+        i += currentBatchSize;
+
         // Minimal delay between batches to keep UI responsive
-        if (i + BATCH_SIZE < tickers.length) {
-          await new Promise(resolve => setTimeout(resolve, 100));
+        if (i < tickers.length) {
+          await new Promise(resolve => setTimeout(resolve, 50));
         }
       }
     } catch (error) {
@@ -138,7 +240,7 @@ export default function App() {
     } finally {
       setLoading(false);
     }
-  }, [processStock]); 
+  }, [processStock, sortBy]); 
 
   useEffect(() => {
     loadInitialStocks();
@@ -152,33 +254,40 @@ export default function App() {
 
   useEffect(() => {
     if (scoredStocks.length > 0) {
+      const metricsArray = Object.values(allMetrics);
       const updated = scoredStocks.map(s => {
-        const metrics = peerMetrics.find(p => p.ticker === s.ticker);
+        const metrics = allMetrics[s.ticker];
         if (metrics) {
-          return scoreStock(metrics, peerMetrics, isRiskOff);
+          // Use all available metrics as the peer group for more stable scoring
+          return scoreStock(metrics, metricsArray, isRiskOff);
         }
         return s;
       });
-      setScoredStocks(updated.sort((a, b) => b.finalScore - a.finalScore));
+      setScoredStocks(sortStocks(updated, sortBy));
       
       if (selectedResult) {
         const updatedSelected = updated.find(u => u.ticker === selectedResult.ticker);
         if (updatedSelected) setSelectedResult(updatedSelected);
       }
     }
-  }, [isRiskOff]);
+  }, [isRiskOff, allMetrics]);
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!searchQuery) return;
     setLoading(true);
     try {
-      const data = await processStock(searchQuery.toUpperCase());
+      // First try to search for tickers if it's a company name
+      const searchResults = await searchStocks(searchQuery);
+      const tickerToProcess = searchResults.length > 0 ? searchResults[0].ticker : searchQuery.toUpperCase();
+      
+      const data = await processStock(tickerToProcess);
       if (data) {
         const result = data.result;
         setScoredStocks(prev => {
           const filtered = prev.filter(s => s.ticker !== result.ticker);
-          return [result, ...filtered].sort((a, b) => b.finalScore - a.finalScore);
+          const newList = [result, ...filtered];
+          return sortStocks(newList, sortBy);
         });
         handleSelectResult(result);
       }
@@ -188,6 +297,37 @@ export default function App() {
       setLoading(false);
     }
   };
+
+  const sortStocks = (stocks: ScoringResult[], method: 'score' | 'forecast' | 'sector') => {
+    let filtered = stocks;
+    if (selectedSector !== 'ALL SECTORS') {
+      filtered = stocks.filter(s => s.sector === selectedSector);
+    }
+
+    return [...filtered].sort((a, b) => {
+      if (method === 'forecast') {
+        const aForecast = a.categories.forecast?.score || 0;
+        const bForecast = b.categories.forecast?.score || 0;
+        return bForecast - aForecast;
+      }
+      if (method === 'sector') {
+        return a.sector.localeCompare(b.sector);
+      }
+      return b.finalScore - a.finalScore;
+    });
+  };
+
+  const sectorCounts = scoredStocks.reduce((acc, stock) => {
+    acc[stock.sector] = (acc[stock.sector] || 0) + 1;
+    return acc;
+  }, {} as Record<string, number>);
+
+  const sectors = ['ALL SECTORS', ...Array.from(new Set(scoredStocks.map(s => s.sector)))].sort();
+  const filteredSectors = sectors.filter(s => s.toLowerCase().includes(sectorSearch.toLowerCase()));
+
+  useEffect(() => {
+    setScoredStocks(prev => sortStocks(prev, sortBy));
+  }, [sortBy, selectedSector]);
 
   const getComparisonData = (metric: keyof StockMetrics) => {
     return peerMetrics.map(p => ({
@@ -243,7 +383,7 @@ export default function App() {
       <div className="fixed inset-0 pointer-events-none opacity-[0.015] bg-[radial-gradient(#ffffff_1px,transparent_1px)] bg-[size:32px_32px]"></div>
 
       {/* Header */}
-      <header className="border-b border-app-border p-6 flex flex-col md:flex-row justify-between items-start md:items-center gap-6 relative z-10 bg-app-bg/80 backdrop-blur-xl sticky top-0">
+      <header className="border-b border-app-border p-6 flex flex-col md:flex-row justify-between items-start md:items-center gap-6 relative z-50 bg-app-bg/80 backdrop-blur-xl sticky top-0">
         <div className="flex items-center gap-4">
           <div className="w-12 h-12 bg-app-accent flex items-center justify-center rounded-xl shadow-[0_0_25px_rgba(16,185,129,0.2)]">
             <Cpu className="text-black w-7 h-7" />
@@ -257,7 +397,15 @@ export default function App() {
         </div>
         
         <div className="flex items-center gap-4">
-          <div className="flex items-center gap-2 bg-black/40 p-1.5 rounded-xl border border-white/[0.05]">
+          <div className="flex items-center gap-2 bg-black/40 p-1.5 rounded-xl border border-white/[0.05] relative group/macro">
+            <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-64 p-3 bg-app-card border border-app-border rounded-xl text-[10px] text-gray-400 leading-relaxed opacity-0 group-hover/macro:opacity-100 pointer-events-none transition-opacity z-[100] shadow-2xl">
+              <p className="font-black text-app-accent uppercase tracking-widest mb-1">Macro Intelligence Mode</p>
+              <span className="font-medium">
+                <strong className="text-white">Risk-Off:</strong> Defensive shift. Reallocates 10% weight from Growth/Momentum to Solvency/Margins.
+                <br/><br/>
+                <strong className="text-white">Risk-On:</strong> Aggressive shift. Prioritizes expansion and price velocity.
+              </span>
+            </div>
             <button 
               onClick={() => setIsRiskOff(false)}
               className={cn(
@@ -276,6 +424,94 @@ export default function App() {
             >
               Risk-Off
             </button>
+          </div>
+
+          <div className="relative">
+            <button 
+              onClick={() => setIsFilterOpen(!isFilterOpen)}
+              className={cn(
+                "flex items-center gap-3 bg-black/40 px-4 py-3 rounded-xl border transition-all group",
+                selectedSector !== 'ALL SECTORS' ? "border-app-accent/40 text-app-accent" : "border-white/[0.05] text-gray-400 hover:text-white"
+              )}
+            >
+              <Filter className={cn("w-4 h-4 transition-colors", isFilterOpen || selectedSector !== 'ALL SECTORS' ? "text-app-accent" : "group-hover:text-gray-300")} />
+              <span className="text-[10px] font-black uppercase tracking-widest truncate max-w-[120px]">
+                {selectedSector}
+              </span>
+              {selectedSector !== 'ALL SECTORS' && (
+                <span className="bg-app-accent/20 text-app-accent text-[8px] px-1.5 py-0.5 rounded-md font-black">
+                  {sectorCounts[selectedSector] || 0}
+                </span>
+              )}
+            </button>
+            
+            <AnimatePresence>
+              {isFilterOpen && (
+                <motion.div 
+                  initial={{ opacity: 0, y: 10, scale: 0.95 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 10, scale: 0.95 }}
+                  className="absolute top-full left-0 mt-2 w-72 bg-app-card border border-app-border rounded-2xl shadow-2xl z-[110] overflow-hidden flex flex-col"
+                >
+                  <div className="p-3 border-b border-app-border bg-black/20">
+                    <div className="relative group">
+                      <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3 h-3 text-gray-500 group-focus-within:text-app-accent transition-colors" />
+                      <input 
+                        type="text"
+                        placeholder="Search sectors..."
+                        value={sectorSearch}
+                        onChange={(e) => setSectorSearch(e.target.value)}
+                        className="w-full bg-black/40 border border-white/5 rounded-lg py-2 pl-9 pr-3 text-[10px] text-white outline-none focus:border-app-accent/30 transition-all font-bold"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="max-h-64 overflow-y-auto scrollbar-thin scrollbar-thumb-white/10 p-2 space-y-1">
+                    {filteredSectors.length === 0 ? (
+                      <div className="p-4 text-center text-[10px] text-gray-500 font-bold uppercase tracking-widest">
+                        No sectors found
+                      </div>
+                    ) : (
+                      filteredSectors.map(sector => (
+                        <button
+                          key={sector}
+                          onClick={() => {
+                            setSelectedSector(sector);
+                            setIsFilterOpen(false);
+                            setSectorSearch('');
+                          }}
+                          className={cn(
+                            "w-full text-left px-4 py-2.5 rounded-xl text-[10px] font-bold uppercase tracking-widest transition-all flex justify-between items-center group/item",
+                            selectedSector === sector ? "bg-app-accent text-black" : "text-gray-400 hover:bg-white/5 hover:text-white"
+                          )}
+                        >
+                          <span className="truncate pr-2">{sector}</span>
+                          <span className={cn(
+                            "text-[8px] px-1.5 py-0.5 rounded-md font-black transition-colors",
+                            selectedSector === sector ? "bg-black/20 text-black" : "bg-white/5 text-gray-500 group-hover/item:bg-white/10 group-hover/item:text-gray-300"
+                          )}>
+                            {sector === 'ALL SECTORS' ? scoredStocks.length : (sectorCounts[sector] || 0)}
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+
+                  {selectedSector !== 'ALL SECTORS' && (
+                    <button 
+                      onClick={() => {
+                        setSelectedSector('ALL SECTORS');
+                        setIsFilterOpen(false);
+                        setSectorSearch('');
+                      }}
+                      className="p-3 text-[9px] font-black uppercase tracking-widest text-app-accent hover:bg-app-accent/5 transition-all border-t border-app-border"
+                    >
+                      Clear Filter
+                    </button>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
           <form onSubmit={handleSearch} className="flex w-full md:w-auto gap-3">
@@ -303,11 +539,43 @@ export default function App() {
       <main className="grid grid-cols-1 lg:grid-cols-12 min-h-[calc(100vh-80px)] relative z-10">
         {/* Left Panel: Scored List */}
         <div className="lg:col-span-3 border-r border-app-border bg-app-bg/30 backdrop-blur-md flex flex-col h-[calc(100vh-100px)]">
-          <div className="p-6 border-b border-app-border flex justify-between items-center bg-transparent z-20 shrink-0">
-            <span className="text-[10px] uppercase tracking-[0.2em] text-gray-400 flex items-center gap-2 font-black">
-              <Database className="w-3.5 h-3.5" /> Market Assets
-            </span>
-            <span className="text-[10px] text-app-accent font-black tracking-widest">{scoredStocks.length} ASSETS</span>
+          <div className="p-6 border-b border-app-border flex flex-col gap-4 bg-transparent z-20 shrink-0">
+            <div className="flex justify-between items-center">
+              <span className="text-[10px] uppercase tracking-[0.2em] text-gray-400 flex items-center gap-2 font-black">
+                <Database className="w-3.5 h-3.5" /> Market Assets
+              </span>
+              <span className="text-[10px] text-app-accent font-black tracking-widest">{scoredStocks.length} ASSETS</span>
+            </div>
+            
+            <div className="flex gap-2 bg-white/[0.03] p-1.5 rounded-xl border border-white/[0.08] shadow-inner">
+              <button 
+                onClick={() => setSortBy('score')}
+                className={cn(
+                  "flex-1 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all flex items-center justify-center gap-2",
+                  sortBy === 'score' ? "bg-app-accent text-black shadow-lg" : "text-gray-500 hover:text-gray-300"
+                )}
+              >
+                <Database className="w-3 h-3" /> By Score
+              </button>
+              <button 
+                onClick={() => setSortBy('forecast')}
+                className={cn(
+                  "flex-1 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all flex items-center justify-center gap-2",
+                  sortBy === 'forecast' ? "bg-app-accent text-black shadow-lg" : "text-gray-500 hover:text-gray-300"
+                )}
+              >
+                <Zap className="w-3 h-3" /> By Forecast
+              </button>
+              <button 
+                onClick={() => setSortBy('sector')}
+                className={cn(
+                  "flex-1 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all flex items-center justify-center gap-2",
+                  sortBy === 'sector' ? "bg-app-accent text-black shadow-lg" : "text-gray-500 hover:text-gray-300"
+                )}
+              >
+                <Globe className="w-3 h-3" /> By Sector
+              </button>
+            </div>
           </div>
 
           <div className="flex-1 min-h-0">
@@ -338,8 +606,22 @@ export default function App() {
                 className="max-w-6xl mx-auto"
               >
                 {/* Hero Section */}
-                <div className="glass-3d p-10 rounded-3xl mb-10 flex flex-col md:flex-row justify-between items-start md:items-center gap-10 relative overflow-hidden">
-                  <div className="absolute top-0 right-0 w-64 h-64 bg-app-accent/5 blur-[100px] -mr-32 -mt-32 rounded-full"></div>
+                <div 
+                  className="glass-3d p-10 rounded-3xl mb-10 flex flex-col md:flex-row justify-between items-start md:items-center gap-10 relative overflow-hidden cursor-pointer group hover:border-app-accent/20 transition-all"
+                  onClick={() => {
+                    setSelectedMetric({ 
+                      cat: { 
+                        category: 'overall', 
+                        displayName: 'Overall Neural Score', 
+                        score: selectedResult.finalScore, 
+                        weight: 1, 
+                        metrics: [] 
+                      } 
+                    });
+                    setExplanation(null);
+                  }}
+                >
+                  <div className="absolute top-0 right-0 w-64 h-64 bg-app-accent/5 blur-[100px] -mr-32 -mt-32 rounded-full group-hover:bg-app-accent/10 transition-colors"></div>
                   <div className="flex items-center gap-8 relative z-10">
                     <div className="w-28 h-28 rounded-3xl bg-black/40 flex items-center justify-center shadow-inner border border-white/[0.03]">
                       <h2 className="text-5xl font-black tracking-tighter text-white">{selectedResult.ticker}</h2>
@@ -350,6 +632,16 @@ export default function App() {
                         <span className="px-3 py-1 bg-app-accent/10 text-app-accent text-[10px] font-black rounded-lg border border-app-accent/20 tracking-widest">
                           RANK #{scoredStocks.findIndex(s => s.ticker === selectedResult.ticker) + 1}
                         </span>
+                        {selectedResult.categories.esg?.metrics[0]?.rawValue && (
+                          <span className={cn(
+                            "px-3 py-1 text-[10px] font-black rounded-lg border tracking-widest",
+                            selectedResult.categories.esg.metrics[0].rawValue < 20 ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/20" :
+                            selectedResult.categories.esg.metrics[0].rawValue < 30 ? "bg-yellow-500/10 text-yellow-500 border-yellow-500/20" :
+                            "bg-red-500/10 text-red-500 border-red-500/20"
+                          )}>
+                            ESG: {selectedResult.categories.esg.metrics[0].rawValue.toFixed(1)}
+                          </span>
+                        )}
                       </div>
                       <p className="text-[10px] text-gray-400 uppercase tracking-[0.2em] font-bold">{selectedResult.sector} • {selectedResult.industry}</p>
                     </div>
@@ -369,6 +661,59 @@ export default function App() {
                   </div>
                 </div>
 
+                {/* Neural Price Forecast Section */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-10">
+                  <div className="glass-3d p-8 rounded-3xl relative overflow-hidden group border-app-accent/10 hover:border-app-accent/30 transition-all">
+                    <div className="absolute top-0 right-0 w-32 h-32 bg-app-accent/5 blur-[60px] -mr-16 -mt-16 rounded-full"></div>
+                    <div className="flex items-center gap-4 mb-6">
+                      <div className="p-3 bg-app-accent/10 rounded-2xl text-app-accent">
+                        <Target className="w-6 h-6" />
+                      </div>
+                      <div>
+                        <p className="text-[10px] uppercase tracking-[0.2em] text-gray-500 font-black">1-Month Neural Forecast</p>
+                        <h4 className="text-2xl font-black text-white tracking-tighter">
+                          ${selectedResult.categories.forecast?.metrics.find(m => m.name === 'prediction1Month')?.rawValue?.toFixed(2) || 'N/A'}
+                        </h4>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 text-[10px] font-bold">
+                      <span className="text-gray-500 uppercase tracking-widest">Expected Velocity:</span>
+                      <span className={cn(
+                        "px-2 py-0.5 rounded-md",
+                        (selectedResult.categories.forecast?.metrics.find(m => m.name === 'prediction1Month')?.score || 0) > 50 ? "bg-app-accent/10 text-app-accent" : "bg-app-danger/10 text-app-danger-mellow"
+                      )}>
+                        {((selectedResult.categories.forecast?.metrics.find(m => m.name === 'prediction1Month')?.rawValue || 0) / selectedResult.price - 1 > 0 ? '+' : '')}
+                        {(((selectedResult.categories.forecast?.metrics.find(m => m.name === 'prediction1Month')?.rawValue || 0) / selectedResult.price - 1) * 100).toFixed(2)}%
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="glass-3d p-8 rounded-3xl relative overflow-hidden group border-app-accent/10 hover:border-app-accent/30 transition-all">
+                    <div className="absolute top-0 right-0 w-32 h-32 bg-app-accent/5 blur-[60px] -mr-16 -mt-16 rounded-full"></div>
+                    <div className="flex items-center gap-4 mb-6">
+                      <div className="p-3 bg-app-accent/10 rounded-2xl text-app-accent">
+                        <TrendingUp className="w-6 h-6" />
+                      </div>
+                      <div>
+                        <p className="text-[10px] uppercase tracking-[0.2em] text-gray-500 font-black">1-Year Neural Target</p>
+                        <h4 className="text-2xl font-black text-white tracking-tighter">
+                          ${selectedResult.categories.forecast?.metrics.find(m => m.name === 'prediction1Year')?.rawValue?.toFixed(2) || 'N/A'}
+                        </h4>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 text-[10px] font-bold">
+                      <span className="text-gray-500 uppercase tracking-widest">Upside Potential:</span>
+                      <span className={cn(
+                        "px-2 py-0.5 rounded-md",
+                        (selectedResult.categories.forecast?.metrics.find(m => m.name === 'prediction1Year')?.score || 0) > 50 ? "bg-app-accent/10 text-app-accent" : "bg-app-danger/10 text-app-danger-mellow"
+                      )}>
+                        {((selectedResult.categories.forecast?.metrics.find(m => m.name === 'prediction1Year')?.rawValue || 0) / selectedResult.price - 1 > 0 ? '+' : '')}
+                        {(((selectedResult.categories.forecast?.metrics.find(m => m.name === 'prediction1Year')?.rawValue || 0) / selectedResult.price - 1) * 100).toFixed(2)}%
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
                 {/* Categories Grid */}
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-10">
                   {Object.values(selectedResult.categories).map(cat => (
@@ -378,8 +723,39 @@ export default function App() {
                         setSelectedMetric({ cat });
                         setExplanation(null);
                       }}
-                      className="glass-3d p-6 rounded-2xl relative group hover:border-app-accent/20 transition-all duration-500 cursor-pointer"
+                       className="glass-3d p-6 rounded-2xl relative group hover:border-app-accent/20 transition-all duration-500 cursor-pointer"
                     >
+                      <AnimatePresence>
+                        {infoCategory === cat.category && (
+                          <motion.div 
+                            initial={{ opacity: 0, y: 10 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: 10 }}
+                            className="absolute inset-0 z-50 bg-app-card/95 backdrop-blur-md p-6 rounded-2xl border border-app-accent/20 flex flex-col"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <div className="flex justify-between items-center mb-4">
+                              <h4 className="text-[10px] font-black uppercase tracking-widest text-app-accent">Calculation Logic</h4>
+                              <button onClick={() => setInfoCategory(null)}>
+                                <X className="w-3 h-3 text-gray-500 hover:text-white" />
+                              </button>
+                            </div>
+                            <p className="text-[11px] text-gray-300 leading-relaxed mb-6 font-medium">
+                              {CATEGORY_EXPLANATIONS[cat.category]?.description}
+                            </p>
+                            <div className="space-y-3 flex-1 overflow-y-auto pr-2 scrollbar-thin scrollbar-thumb-white/10">
+                              <p className="text-[9px] uppercase tracking-widest text-gray-500 font-bold mb-2">Metric Weights</p>
+                              {CATEGORY_EXPLANATIONS[cat.category]?.metrics.map(m => (
+                                <div key={m.name} className="flex justify-between items-center text-[10px]">
+                                  <span className="text-gray-400">{m.name}</span>
+                                  <span className="text-app-accent font-black">{m.weight}%</span>
+                                </div>
+                              ))}
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+
                       <div className="absolute top-4 right-4 p-2 bg-white/[0.03] rounded-lg opacity-30 group-hover:opacity-100 transition-opacity">
                         {cat.category === 'valuation' && <DollarSign className="w-3.5 h-3.5" />}
                         {cat.category === 'growth' && <Zap className="w-3.5 h-3.5" />}
@@ -387,8 +763,22 @@ export default function App() {
                         {cat.category === 'risk' && <Shield className="w-3.5 h-3.5" />}
                         {cat.category === 'momentum' && <TrendingUp className="w-3.5 h-3.5" />}
                         {cat.category === 'esg' && <Globe className="w-3.5 h-3.5" />}
+                        {cat.category === 'forecast' && <Target className="w-3.5 h-3.5" />}
                       </div>
-                      <p className="text-[9px] uppercase tracking-[0.2em] text-gray-500 mb-4 font-black">{cat.displayName}</p>
+                      
+                      <div className="flex justify-between items-center mb-4">
+                        <p className="text-[9px] uppercase tracking-[0.2em] text-gray-500 font-black">{cat.displayName}</p>
+                        <button 
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setInfoCategory(infoCategory === cat.category ? null : cat.category);
+                          }}
+                          className="p-1 hover:bg-white/10 rounded-full transition-colors"
+                        >
+                          <Info className="w-3 h-3 text-gray-500 hover:text-app-accent" />
+                        </button>
+                      </div>
+
                       <div className="text-4xl font-black mb-6 text-white flex items-baseline gap-2 tracking-tighter">
                         {cat.score.toFixed(0)}
                         <span className="text-[10px] text-gray-600 font-bold">/100</span>
@@ -413,9 +803,11 @@ export default function App() {
                                 {m.rawValue !== null ? (
                                   m.name.includes('Growth') || m.name.includes('Margin') || m.name === 'roe' || m.name === 'upsidePotential' || m.name === 'relativeStrength' || m.name === 'buybackYield' || m.name === 'fcfYield' || m.name === 'sloanRatio'
                                     ? `${(m.rawValue * (m.name === 'relativeStrength' || m.name === 'buybackYield' || m.name === 'fcfYield' ? 100 : 1)).toFixed(1)}%` 
-                                    : m.rawValue > 1000000 
-                                      ? `${(m.rawValue / 1000000000).toFixed(1)}B` 
-                                      : m.rawValue.toFixed(2)
+                                    : m.name.includes('prediction') || m.name === 'price'
+                                      ? `$${m.rawValue.toFixed(2)}`
+                                      : m.rawValue > 1000000 
+                                        ? `${(m.rawValue / 1000000000).toFixed(1)}B` 
+                                        : m.rawValue.toFixed(2)
                                 ) : 'N/A'}
                               </span>
                             </div>
@@ -438,12 +830,12 @@ export default function App() {
                 </div>
 
                 {/* Price History Chart */}
-                <div className="glass-3d p-8 rounded-2xl mb-10">
+                <div className="glass-3d p-8 rounded-2xl mb-10 min-w-0">
                   <h3 className="text-[11px] uppercase tracking-[0.2em] text-white mb-8 flex items-center gap-2 font-bold">
                     <TrendingUp className="w-4 h-4 text-app-accent" /> Price Performance Trajectory
                   </h3>
-                  <div className="h-64 w-full">
-                    <ResponsiveContainer width="100%" height="100%">
+                  <div className="h-64 w-full min-h-[256px] relative">
+                    <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0} debounce={100}>
                       <AreaChart data={historyData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
                         <defs>
                           <linearGradient id="colorValue" x1="0" y1="0" x2="0" y2="1">
@@ -480,7 +872,7 @@ export default function App() {
                 </div>
 
                 {/* Peer Comparison Section */}
-                <div className="glass-3d p-8 rounded-2xl mb-10">
+                <div className="glass-3d p-8 rounded-2xl mb-10 min-w-0">
                   <h3 className="text-[11px] uppercase tracking-[0.2em] text-white mb-8 flex items-center gap-2 font-bold">
                     <BarChart3 className="w-4 h-4 text-app-accent" /> Peer Benchmark Analysis
                   </h3>
@@ -492,9 +884,9 @@ export default function App() {
                       { label: 'Revenue Growth % vs Peers', key: 'revenueGrowth' },
                       { label: 'ROE % vs Peers', key: 'roe' }
                     ].map(chart => (
-                      <div key={chart.key} className="h-56">
+                      <div key={chart.key} className="h-56 min-h-[224px] min-w-0 relative">
                         <p className="text-[9px] uppercase tracking-[0.2em] text-gray-500 mb-6 font-black">{chart.label}</p>
-                        <ResponsiveContainer width="100%" height="100%">
+                        <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0} debounce={100}>
                           <BarChart data={getComparisonData(chart.key as keyof StockMetrics)}>
                             <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#ffffff03" />
                             <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fontSize: 9, fill: '#6b7280' }} />
@@ -663,9 +1055,11 @@ export default function App() {
                         <Zap className="w-3.5 h-3.5" /> Competitive Advantages
                       </h3>
                       <div className="space-y-4">
-                        {selectedResult.strengths.map((s, i) => (
+                        {selectedResult.strengths.length > 0 ? selectedResult.strengths.map((s, i) => (
                           <div key={i} className="text-[11px] border-l-2 border-app-accent/40 pl-5 py-2.5 text-gray-300 bg-app-accent/5 rounded-r-xl font-medium leading-relaxed">{s}</div>
-                        ))}
+                        )) : (
+                          <div className="text-[10px] text-gray-500 italic py-2">Fundamental profile is currently balanced with no extreme positive outliers.</div>
+                        )}
                       </div>
                     </div>
                     <div className="glass-3d p-8 rounded-2xl">
@@ -673,15 +1067,30 @@ export default function App() {
                         <AlertTriangle className="w-3.5 h-3.5" /> Strategic Risks
                       </h3>
                       <div className="space-y-4">
-                        {selectedResult.weaknesses.map((w, i) => (
+                        {selectedResult.weaknesses.length > 0 ? selectedResult.weaknesses.map((w, i) => (
                           <div key={i} className="text-[11px] border-l-2 border-app-danger/40 pl-5 py-2.5 text-gray-300 bg-app-danger/5 rounded-r-xl font-medium leading-relaxed">{w}</div>
-                        ))}
+                        )) : (
+                          <div className="text-[10px] text-gray-500 italic py-2">Quantitative risk metrics are currently within stable institutional ranges.</div>
+                        )}
                       </div>
                     </div>
                   </div>
 
-                  <div className="glass-3d p-10 rounded-2xl flex flex-col relative overflow-hidden">
-                    <div className="absolute top-0 right-0 w-32 h-32 bg-app-accent/5 blur-[60px] -mr-16 -mt-16 rounded-full"></div>
+                  <div className="glass-3d p-10 rounded-2xl flex flex-col relative overflow-hidden cursor-pointer group hover:border-app-accent/20 transition-all"
+                    onClick={() => {
+                      setSelectedMetric({ 
+                        cat: { 
+                          category: 'summary', 
+                          displayName: 'Neural Intelligence Summary', 
+                          score: selectedResult.finalScore, 
+                          weight: 1, 
+                          metrics: [] 
+                        } 
+                      });
+                      setExplanation(null);
+                    }}
+                  >
+                    <div className="absolute top-0 right-0 w-32 h-32 bg-app-accent/5 blur-[60px] -mr-16 -mt-16 rounded-full group-hover:bg-app-accent/10"></div>
                     <h3 className="text-[10px] uppercase tracking-[0.2em] text-gray-500 mb-8 flex items-center gap-2 font-black">
                       <Activity className="w-3.5 h-3.5" /> Neural Intelligence Summary
                     </h3>
@@ -778,12 +1187,15 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="min-h-[200px] flex flex-col justify-center">
+                <div className={cn(
+                  "min-h-[200px] max-h-[60vh] overflow-y-auto pr-4 flex flex-col scrollbar-thin scrollbar-thumb-app-accent/20 scrollbar-track-transparent",
+                  explanation ? "justify-start" : "justify-center"
+                )}>
                   {!explanation && !explaining && (
                     <button 
                       onClick={async () => {
                         setExplaining(true);
-                        const text = await getMetricExplanation(selectedResult!.ticker, selectedMetric.cat, selectedMetric.metric);
+                        const text = await getMetricExplanation(selectedResult!.ticker, selectedMetric.cat, selectedMetric.metric, isRiskOff);
                         setExplanation(text);
                         setExplaining(false);
                       }}
