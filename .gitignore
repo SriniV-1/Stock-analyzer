@@ -1,8 +1,12 @@
-node_modules/
-build/
-dist/
-coverage/
-.DS_Store
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Secrets & local state
+.env
+.alert_state.json
 *.log
-.env*
-!.env.example
+.DS_Store

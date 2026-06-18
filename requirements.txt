@@ -1,0 +1,9 @@
+# Core
+yfinance>=0.2.40
+pandas>=2.0
+requests>=2.31
+
+# Optional — the app degrades gracefully if any of these are missing
+python-dotenv>=1.0   # load ANTHROPIC_API_KEY / NTFY_TOPIC / WEBHOOK_URL from .env
+anthropic>=0.40      # enables the LLM analyst agent (rule-based fallback otherwise)
+plyer>=2.1           # desktop notifications (notify-send used as fallback on Linux)

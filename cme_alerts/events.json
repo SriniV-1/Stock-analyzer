@@ -1,0 +1,21 @@
+{
+  "timezone": "America/New_York",
+  "_comment": "Editable scheduled-event calendar. Times are in the timezone above. mode=mute fully silences matching categories in the window; mode=flag down-weights conviction and adds a warning note. categories: index, energy, metals, crypto, fx, rates, ag.",
+  "events": [
+    {
+      "label": "FOMC rate decision 2:00pm + Chair Warsh first press conference 2:30pm",
+      "start": "2026-06-18T13:45",
+      "end": "2026-06-18T15:30",
+      "mode": "mute",
+      "categories": ["index", "metals", "rates", "fx", "crypto"]
+    },
+    {
+      "label": "US-Iran peace signing (crude oil catalyst)",
+      "start": "2026-06-19T00:00",
+      "end": "2026-06-19T23:59",
+      "mode": "flag",
+      "down_weight": 0.6,
+      "categories": ["energy"]
+    }
+  ]
+}
