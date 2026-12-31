@@ -2,6 +2,10 @@
 
 Real-time institutional grade stock screening and scoring platform.
 
+## Research example
+
+[Microsoft FY2025 earnings case](research/msft-fy2025.md) tests how Intelligent Cloud margin pressure affects diluted EPS and valuation. The historical example uses filing data independently of the live screener. Run `node research/msft-fy2025.mjs` to verify the calculations offline without installing packages.
+
 ## Features
 - Real-time data from Yahoo Finance
 - Proprietary scoring algorithm based on Valuation, Growth, Profitability, and Risk
